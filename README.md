@@ -5,8 +5,11 @@ Workflow publikuje súbor `vyhodnotenie_mikroklimy.html` na GitHub Pages ako
 v záložke Actions. Publikuje sa iba HTML report, nie CSV ani ostatné súbory.
 
 V nastaveniach repozitára v časti **Settings → Pages → Build and deployment**
-vyberte ako zdroj **GitHub Actions**. Dostupnosť GitHub Pages pre súkromný
-repozitár závisí od plánu GitHub; pred publikovaním overte viditeľnosť stránky.
+vyberte ako zdroj **GitHub Actions**, nie **Deploy from a branch**. Pri
+publikovaní z vetvy sa namiesto reportu môže zobraziť tento README. Po zmene
+nastavenia spustite workflow v záložke Actions alebo pushnite zmeny do `main`.
+Dostupnosť GitHub Pages pre súkromný repozitár závisí od plánu GitHub; pred
+publikovaním overte viditeľnosť stránky.
 
 Workflow report negeneruje: pred pushnutím nových údajov ho aktualizujte
 lokálne príkazom:

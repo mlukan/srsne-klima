@@ -13,32 +13,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Načítanie repozitára
         uses: actions/checkout@v4
+
+      - name: Konfigurácia GitHub Pages
+        uses: actions/configure-pages@v5
 
       - name: Príprava stránky
         run: |
           mkdir -p _site
           cp vyhodnotenie_mikroklimy.html _site/index.html
 
-      - name: Konfigurácia GitHub Pages
-        uses: actions/configure-pages@v5
-
       - name: Nahratie stránky
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Publikovanie stránky
         id: deployment
         uses: actions/deploy-pages@v4
