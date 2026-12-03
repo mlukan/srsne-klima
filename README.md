@@ -20,3 +20,11 @@ python3 analyzuj_mikroklimu.py
 
 Potom do commitu zahrňte aktualizovaný HTML report. Ak v posledných siedmich
 kalendárnych dňoch nie sú dáta, skript skončí s chybou a nevytvorí nový report.
+
+Skript načíta aj `treningy.csv` z priečinka skriptu a vyznačí tréningy v oboch
+grafoch v rozsahu dostupných meraní. Rozpis má stĺpce `Date,Start,End`, dátum
+vo formáte `M/D/YY` a časy `HH:MM`. Riadky s dátumom bez časov označujú deň
+bez tréningu; koniec pred začiatkom znamená koniec nasledujúci deň. Iný rozpis
+možno zvoliť pomocou `--training-csv cesta/k/rozpisu.csv`. Chýbajúci alebo
+neplatný rozpis spôsobí chybu. Čas obnovy v tabuľke zostáva orientačným
+ukazovateľom epizód, nie časom vypočítaným od konca tréningu.

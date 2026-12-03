@@ -22,6 +22,43 @@ class Meranie:
     riadok: int
 
 
+@dataclass(frozen=True)
+class Trening:
+    zaciatok: datetime
+    koniec: datetime
+
+
+def nacitaj_treningy(cesta: Path) -> list[Trening]:
+    treningy: list[Trening] = []
+    with cesta.open("r", encoding="utf-8-sig", newline="") as subor:
+        citac = csv.reader(subor)
+        hlavicka = next(citac, None)
+        if hlavicka is None or [pole.strip() for pole in hlavicka[:3]] != [
+            "Date", "Start", "End"
+        ] or any(pole.strip() for pole in hlavicka[3:]):
+            raise ValueError("CSV tréningov nemá očakávanú hlavičku Date, Start, End.")
+        for cislo_riadku, riadok in enumerate(citac, start=2):
+            if not any(pole.strip() for pole in riadok):
+                continue
+            try:
+                if len(riadok) < 3 or any(pole.strip() for pole in riadok[3:]):
+                    raise ValueError("nesprávny počet stĺpcov")
+                datum, zaciatok, koniec = (pole.strip() for pole in riadok[:3])
+                if not zaciatok and not koniec:
+                    datetime.strptime(datum, "%m/%d/%y")
+                    continue
+                od = datetime.strptime(f"{datum} {zaciatok}", "%m/%d/%y %H:%M")
+                do = datetime.strptime(f"{datum} {koniec}", "%m/%d/%y %H:%M")
+                if do == od:
+                    raise ValueError("začiatok a koniec tréningu sú rovnaké")
+                if do < od:
+                    do += timedelta(days=1)
+                treningy.append(Trening(od, do))
+            except ValueError as chyba:
+                raise ValueError(f"CSV tréningov, riadok {cislo_riadku}: {chyba}") from chyba
+    return sorted(treningy, key=lambda trening: trening.zaciatok)
+
+
 def nacitaj_merania(cesta: Path) -> tuple[list[Meranie], list[str]]:
     merania: list[Meranie] = []
     upozornenia: list[str] = []
@@ -103,6 +140,7 @@ def svg_graf(
     jednotka: str,
     farba: str,
     limity: list[tuple[float, str, str]],
+    treningy: list[Trening],
 ) -> str:
     sirka, vyska = 1080, 340
     vlavo, vpravo, hore, dole = 72, 22, 38, 58
@@ -111,10 +149,11 @@ def svg_graf(
     rozsah = max(maximum - minimum, 1.0)
     minimum -= rozsah * 0.12
     maximum += rozsah * 0.12
-    x_span = max(len(hodnoty) - 1, 1)
+    cas_od, cas_do = merania[0].cas, merania[-1].cas
+    x_span = max((cas_do - cas_od).total_seconds(), 1)
 
-    def x_pos(index: int) -> float:
-        return vlavo + plocha_w * index / x_span
+    def x_pos(cas: datetime) -> float:
+        return vlavo + plocha_w * (cas - cas_od).total_seconds() / x_span
 
     def y_pos(value: float) -> float:
         return hore + plocha_h * (maximum - value) / (maximum - minimum)
@@ -124,6 +163,17 @@ def svg_graf(
         f'<svg class="graf" viewBox="0 0 {sirka} {vyska}" role="img" '
         f'aria-label="{html.escape(nazov)} v čase">'
     ]
+    for trening in treningy:
+        od = max(trening.zaciatok, cas_od)
+        do = min(trening.koniec, cas_do)
+        if od < do:
+            body.append(
+                f'<rect x="{x_pos(od):.1f}" y="{hore}" '
+                f'width="{x_pos(do) - x_pos(od):.1f}" height="{plocha_h}" '
+                'class="trening"><title>'
+                f'Tréning: {trening.zaciatok:%d.%m.%Y %H:%M} – '
+                f'{trening.koniec:%d.%m.%Y %H:%M}</title></rect>'
+            )
     for tick in range(5):
         value = minimum + (maximum - minimum) * tick / 4
         y = y_pos(value)
@@ -154,7 +204,7 @@ def svg_graf(
         f'<polyline fill="none" stroke="{farba}" stroke-width="1.7" '
         f'stroke-linejoin="round" stroke-linecap="round" points="'
         + " ".join(
-            f"{x_pos(i):.1f},{y_pos(hodnoty[i]):.1f}" for i in indices
+            f"{x_pos(merania[i].cas):.1f},{y_pos(hodnoty[i]):.1f}" for i in indices
         )
         + '"/>'
     )
@@ -166,7 +216,7 @@ def svg_graf(
     for index in sorted({0, posledny // 2, posledny}):
         cas = merania[index].cas.strftime("%d.%m.%Y %H:%M")
         body.append(
-            f'<text x="{x_pos(index):.1f}" y="{vyska-20}" text-anchor="middle" '
+            f'<text x="{x_pos(merania[index].cas):.1f}" y="{vyska-20}" text-anchor="middle" '
             f'class="os">{cas}</text>'
         )
     body.append("</svg>")
@@ -178,6 +228,7 @@ def zostav_report(
     upozornenia: list[str],
     zdroj: str,
     datum_spustenia: date,
+    treningy: list[Trening],
 ) -> str:
     rozdiely = [
         (b.cas - a.cas).total_seconds() / 60
@@ -248,7 +299,7 @@ def zostav_report(
     )
 
     # Za úplnú epizódu obnovy považujeme iba nevyhovujúce obdobie ohraničené
-    # vyhovujúcimi meraniami; tréningy v zdrojových dátach označené nie sú.
+    # vyhovujúcimi meraniami, nezávisle od rozpisu tréningov.
     obnovy = [
         trvanie
         for zac, kon, trvanie in ep_nevyhovujuce
@@ -312,17 +363,14 @@ def zostav_report(
     )
     riadky_vlhkost = "".join(
         [
-            polozka("Minimálna relatívna vlhkosť", cislo_sk(min(vlhkosti)), "%"),
             polozka("Maximálna relatívna vlhkosť", cislo_sk(max(vlhkosti)), "%"),
             polozka("Časovo vážená priemerná relatívna vlhkosť", cislo_sk(priemer_vlhkost, 2), "%"),
             polozka("Čas s vyhovujúcou vlhkosťou (30–70 %)", hodiny(cas_vlhkost_ok)),
-            polozka("Čas s príliš nízkou vlhkosťou (RH < 30 %)", hodiny(cas_vlhkost_nizka)),
             polozka("Čas s nadlimitnou vlhkosťou (RH > 70 %)", hodiny(cas_vlhkost_vysoka)),
             polozka("Čas s výrazne zvýšenou vlhkosťou (RH > 80 %)", hodiny(cas_vlhkost_80)),
             polozka("Čas s extrémne vysokou vlhkosťou (RH > 90 %)", hodiny(cas_vlhkost_90)),
             polozka("Podiel času s vyhovujúcou vlhkosťou", podiel(cas_vlhkost_ok)),
             polozka("Podiel času s nevyhovujúcou vlhkosťou", podiel(celkom_h - cas_vlhkost_ok)),
-            polozka("Podiel času s príliš nízkou vlhkosťou", podiel(cas_vlhkost_nizka)),
             polozka("Podiel času s nadlimitnou vlhkosťou", podiel(cas_vlhkost_vysoka)),
             polozka("Podiel času s RH > 80 %", podiel(cas_vlhkost_80)),
             polozka("Podiel času s RH > 90 %", podiel(cas_vlhkost_90)),
@@ -408,6 +456,7 @@ def zostav_report(
         "°C",
         "#bd3b32",
         [(20, "limit 20 °C", "limit")],
+        treningy,
     )
     graf_vlhkost = svg_graf(
         merania,
@@ -416,6 +465,7 @@ def zostav_report(
         "%",
         "#176f9b",
         [(30, "30 %", "limit"), (70, "70 %", "limit")],
+        treningy,
     )
 
     return f"""<!doctype html>
@@ -447,6 +497,8 @@ td {{ font-variant-numeric:tabular-nums; white-space:nowrap; }}
 .nazov-graf {{ fill:#1f2933; font-size:15px; font-weight:650; }}
 .limit {{ stroke:#d97706; stroke-width:1.5; stroke-dasharray:6 5; }}
 .limit-label {{ fill:#9a5b05; font-size:11px; }}
+.trening {{ fill:#7950a1; fill-opacity:.2; }}
+.legenda-trening {{ display:inline-block; width:1em; height:1em; background:rgba(121,80,161,.2); vertical-align:middle; }}
 details {{ margin-top:14px; }}
 @media print {{ body {{ background:#fff; }} main {{ max-width:none; padding:0; }} .panel,.intro,.table-wrap {{ break-inside:avoid; }} }}
 </style>
@@ -464,6 +516,7 @@ details {{ margin-top:14px; }}
 
 <section class="panel">
 <h2>Časový priebeh</h2>
+<p class="muted"><span class="legenda-trening" aria-hidden="true"></span> Tréning podľa rozpisu; zobrazujú sa iba časti v rozsahu meraní.</p>
 {graf_teplota}
 {graf_vlhkost}
 </section>
@@ -499,7 +552,7 @@ epizóda meraní mimo príslušného rozsahu.</p>
 <p>Trvanie a časovo vážené priemery vychádzajú z pokrytých meracích intervalov.
 Každý záznam reprezentuje najviac jeden typický krok; chýbajúce intervaly sa
 nepovažujú za namerané ani sa neinterpolujú. {html.escape(medzera_text)}</p>
-<p>CSV neoznačuje časy tréningov; údaj o obnove preto vyjadruje dĺžku úplných
+<p>Rozpis tréningov je vyznačený v grafoch; údaj o obnove vyjadruje dĺžku úplných
 epizód celkovo nevyhovujúcej mikroklímy, nie čas od skončenia tréningu.
 Epizódy na začiatku alebo konci záznamu sa do tohto údaja nezapočítavajú.</p>
 <p>Rosný bod je vypočítaný Magnusovou aproximáciou. Malý rozdiel medzi teplotou
@@ -532,6 +585,12 @@ def main() -> int:
         help="cieľový HTML súbor",
     )
     parser.add_argument(
+        "--training-csv",
+        type=Path,
+        default=Path(__file__).with_name("treningy.csv"),
+        help="cesta k CSV rozpisu tréningov (predvolene treningy.csv)",
+    )
+    parser.add_argument(
         "--run-date",
         type=date.fromisoformat,
         default=date.today(),
@@ -542,7 +601,8 @@ def main() -> int:
     try:
         merania, upozornenia = nacitaj_merania(args.csv)
         merania = poslednych_7_dni(merania, args.run_date)
-        report = zostav_report(merania, upozornenia, args.csv.name, args.run_date)
+        treningy = nacitaj_treningy(args.training_csv)
+        report = zostav_report(merania, upozornenia, args.csv.name, args.run_date, treningy)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(report, encoding="utf-8")
     except (OSError, ValueError) as chyba:
